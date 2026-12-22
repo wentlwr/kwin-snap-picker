@@ -1,0 +1,20 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "yz"
+            }
+        ],
+        "Description": "Drag a window to a portrait screen's top or bottom edge (side split by pointer thirds, or vertical 2, 3, 2x2 four slots when centered) or a landscape screen's left or right edge (2, 3, or 4 columns), fill slots with live window thumbnails, rebalance remaining windows when one closes, and dismiss the picker when the anchored window is maximized",
+        "EnabledByDefault": false,
+        "Id": "portraitvsnap_splitter_v10",
+        "License": "GPL-3.0",
+        "Name": "Portrait & Side Snap Thumbnails",
+        "Version": "5.4"
+    },
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+    "X-KDE-PluginKeyword": "portraitvsnap_splitter_v10",
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
