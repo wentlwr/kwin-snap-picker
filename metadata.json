@@ -6,15 +6,15 @@
                 "Name": "yz"
             }
         ],
-        "Description": "Drag a window to a portrait screen's top or bottom edge (side split by pointer thirds, or vertical 2, 3, 2x2 four slots when centered) or a landscape screen's left or right edge (2, 3, or 4 columns), fill slots with live window thumbnails, rebalance remaining windows when one closes, and dismiss the picker when the anchored window is maximized",
+        "Description": "Drag a window to a portrait screen's top or bottom edge (top edge: side split in the outer 30% bands, rows in the middle 40%; bottom edge: rows in the middle, 2x2 grid in the outer bands) or a landscape screen's left or right edge (top half: 2, 3 or 4 columns; bottom half: 2x2 grid), fill slots with live window thumbnails, rebalance remaining windows when one closes, and dismiss the picker when the anchored window is maximized",
         "EnabledByDefault": false,
-        "Id": "portraitvsnap_splitter_v10",
+        "Id": "portraitvsnap_splitter_v11",
         "License": "GPL-3.0",
         "Name": "Portrait & Side Snap Thumbnails",
-        "Version": "5.4"
+        "Version": "5.6"
     },
     "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
-    "X-KDE-PluginKeyword": "portraitvsnap_splitter_v10",
+    "X-KDE-PluginKeyword": "portraitvsnap_splitter_v11",
     "X-Plasma-API": "declarativescript",
     "X-Plasma-MainScript": "ui/main.qml"
 }

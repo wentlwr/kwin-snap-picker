@@ -21,8 +21,9 @@ Item {
     property var pickerPlacedClients: []
     property var pickerPlacedIndices: []
     property bool pickerAllowsCountChoice: false
-    property bool pickerAllowsQuadrants: false
+    property bool pickerGrid: false
     property string pickerDropSide: "left"
+    property string pickerDropRow: "top"
     property bool pickerCountLocked: false
     property string pickerSnappedCaption: ""
     property string pickerTitleText: ""
@@ -37,8 +38,18 @@ Item {
     readonly property string pickerCaption: "Portrait Snap Thumbnail Picker"
     readonly property int candidateCount: pickerCandidates.length
     readonly property bool pickerCountEditable: pickerAllowsCountChoice && !pickerCountLocked
-    readonly property bool pickerQuadrantMode: pickerCount === 4 && pickerAllowsQuadrants
-    readonly property int pickerTitleReserve: !pickerAllowsCountChoice ? 160 : 470
+    readonly property bool pickerQuadrantMode: pickerCount === 4 && pickerGrid
+    readonly property int pickerModeCount: pickerAxis === "x" ? 4 : 3
+    readonly property real pickerModeButtonWidth: {
+        const titleMin = Math.min(140, pickerContent.width * 0.22);
+        const rowMax = pickerContent.width - 58 - titleMin - 12 - 100 - 36;
+        const raw = (rowMax - 8 * (pickerModeCount - 1)) / pickerModeCount;
+        return Math.max(44, Math.min(96, raw));
+    }
+    readonly property real pickerModeRowWidth: pickerModeCount * pickerModeButtonWidth + 8 * (pickerModeCount - 1)
+    readonly property int pickerTitleReserve: !pickerAllowsCountChoice
+        ? 160
+        : Math.round(36 + 100 + 12 + pickerModeRowWidth + 12)
     readonly property bool wideGrid: gridFlick.width >= 900
     readonly property int gridColumns: {
         const n = candidateCount;
@@ -148,7 +159,9 @@ Item {
         pickerPlacedText = "已放置：" + placedSummary();
 
         if (pickerCount === 4) {
-            pickerTitleText = "四屏分屏";
+            pickerTitleText = pickerQuadrantMode
+                ? (pickerAxis === "x" ? "四宫格分屏" : "四屏分屏")
+                : "四列分屏";
             pickerActionText = next < 0 ? ""
                 : "第 " + (pickerPlacedClients.length + 2) + " 个窗口 → " + nextName;
         } else if (pickerAllowsCountChoice) {
@@ -195,8 +208,9 @@ Item {
         pickerPlacedClients = [];
         pickerPlacedIndices = [];
         pickerAllowsCountChoice = false;
-        pickerAllowsQuadrants = false;
+        pickerGrid = false;
         pickerDropSide = "left";
+        pickerDropRow = "top";
         pickerCountLocked = false;
         pickerSnappedCaption = "";
         pickerTitleText = "";
@@ -392,25 +406,33 @@ Item {
         else if (Math.abs(dy) > Math.abs(dx) * 1.25)
             preferredAxis = "y";
 
-        const half = Snap.pickHalf(cursor, client.frameGeometry, area, portraitScreen, preferredAxis);
-        if (!half)
+        const zone = Snap.pickZone(cursor, client.frameGeometry, area, portraitScreen, preferredAxis);
+        if (!zone)
             return;
 
-        const plan = Snap.partitionPlan(area, half, 2);
+        const dropSide = zone.dropSide || (cursor.x <= area.x + area.width / 2 ? "left" : "right");
+        const dropRow = zone.dropRow || (cursor.y <= area.y + area.height / 2 ? "top" : "bottom");
+        const crossSide = zone.edge === "left" || zone.edge === "right" ? dropRow : dropSide;
+        const initialCount = zone.grid ? 4 : 2;
+        const plan = Snap.partitionPlan(area, zone.edge, initialCount, crossSide, !!zone.grid);
         const target = tileClientToRect(client, plan.anchorRect);
-        console.log("PortraitSnapThumb: snapped", half, target.width + "x" + target.height,
-            JSON.stringify(client.caption));
-        openPicker(client, half, area, portraitScreen);
+        console.log("PortraitSnapThumb: snapped", zone.edge, zone.grid ? "grid" : "split",
+            target.width + "x" + target.height, JSON.stringify(client.caption));
+        openPicker(client, zone, area, portraitScreen);
     }
 
-    function openPicker(client, edge, area, portraitScreen) {
+    function openPicker(client, zone, area, portraitScreen) {
         const cursor = Workspace.cursorPos;
-        const dropSide = cursor.x <= area.x + area.width / 2 ? "left" : "right";
-        const plan = Snap.partitionPlan(area, edge, 2, dropSide);
+        const edge = zone.edge;
+        const dropSide = zone.dropSide || (cursor.x <= area.x + area.width / 2 ? "left" : "right");
+        const dropRow = zone.dropRow || (cursor.y <= area.y + area.height / 2 ? "top" : "bottom");
+        const crossSide = edge === "left" || edge === "right" ? dropRow : dropSide;
+        const grid = !!zone.grid;
+        const initialCount = grid ? 4 : 2;
+        const plan = Snap.partitionPlan(area, edge, initialCount, crossSide, grid);
         const candidates = buildCandidates(client);
         const allowsChoice = plan.axis === "y" || !portraitScreen;
-        const allowsQuadrants = portraitScreen && plan.axis === "y";
-        const region = Snap.boundingRect(plan.pendingRects);
+        const region = grid ? plan.pendingRects[0] : Snap.boundingRect(plan.pendingRects);
         if (!region)
             return;
 
@@ -421,15 +443,16 @@ Item {
         pickerFullArea = area;
         pickerEdge = edge;
         pickerAxis = plan.axis;
-        pickerCount = 2;
+        pickerCount = initialCount;
         pickerAnchorIndex = plan.anchorIndex;
         pickerSlots = plan.slots;
         pickerPendingIndices = plan.pendingIndices;
         pickerPlacedClients = [];
         pickerPlacedIndices = [];
         pickerAllowsCountChoice = allowsChoice;
-        pickerAllowsQuadrants = allowsQuadrants;
+        pickerGrid = grid;
         pickerDropSide = dropSide;
+        pickerDropRow = dropRow;
         pickerCountLocked = false;
         pickerRect = Qt.rect(region.x, region.y, region.width, region.height);
         updatePickerTexts();
@@ -447,7 +470,8 @@ Item {
         positionTimer.restart();
         console.log("PortraitSnapThumb: picker open", edge,
             region.x + "," + region.y + " " + region.width + "x" + region.height,
-            "countChoice=" + allowsChoice + " quadrants=" + allowsQuadrants + " dropSide=" + dropSide);
+            "countChoice=" + allowsChoice + " grid=" + grid + " axis=" + plan.axis
+            + " dropSide=" + dropSide + " dropRow=" + dropRow);
     }
 
     function applyPickerPosition() {
@@ -492,20 +516,25 @@ Item {
         return region;
     }
 
-    function setSplitCount(count) {
+    function setSplitCount(count, grid) {
         if (count !== 2 && count !== 3 && count !== 4)
             return;
-        if (!pickerClient || !pickerAllowsCountChoice || pickerCountLocked || count === pickerCount)
+        if (!pickerClient || !pickerAllowsCountChoice || pickerCountLocked)
+            return;
+        const useGrid = count === 4 && (grid === undefined ? pickerAxis === "y" : !!grid);
+        if (count === pickerCount && useGrid === pickerGrid)
             return;
         if (!isEligible(pickerClient)) {
             closePicker();
             return;
         }
-        const plan = Snap.partitionPlan(pickerFullArea, pickerEdge, count, pickerDropSide);
+        const crossSide = useGrid && pickerAxis === "x" ? pickerDropRow : pickerDropSide;
+        const plan = Snap.partitionPlan(pickerFullArea, pickerEdge, count, crossSide, useGrid);
         if (!plan || !plan.anchorRect)
             return;
 
         pickerCount = count;
+        pickerGrid = useGrid;
         pickerAnchorIndex = plan.anchorIndex;
         pickerSlots = plan.slots;
         pickerPendingIndices = plan.pendingIndices;
@@ -517,7 +546,7 @@ Item {
         updatePickerRegionWithPending(true);
         console.log("PortraitSnapThumb: split count", count, "anchor",
             target.width + "x" + target.height, "candidates=" + pickerCandidates.length,
-            "quadrant=" + !!plan.quadrant);
+            "grid=" + useGrid, "quadrant=" + !!plan.quadrant);
     }
 
     function selectCandidate(client) {
@@ -776,7 +805,10 @@ Item {
                     root.setSplitCount(3);
                     event.accepted = true;
                 } else if (event.key === Qt.Key_4 && root.pickerCountEditable) {
-                    root.setSplitCount(4);
+                    root.setSplitCount(4, root.pickerAxis === "y");
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_5 && root.pickerCountEditable && root.pickerAxis === "x") {
+                    root.setSplitCount(4, true);
                     event.accepted = true;
                 }
             }
@@ -877,7 +909,7 @@ Item {
 
                 Rectangle {
                     id: twoButton
-                    width: 96
+                    width: root.pickerModeButtonWidth
                     height: 44
                     radius: 22
                     opacity: root.pickerCountLocked ? 0.72 : 1.0
@@ -906,7 +938,7 @@ Item {
 
                 Rectangle {
                     id: threeButton
-                    width: 96
+                    width: root.pickerModeButtonWidth
                     height: 44
                     radius: 22
                     opacity: root.pickerCountLocked ? 0.72 : 1.0
@@ -935,23 +967,23 @@ Item {
 
                 Rectangle {
                     id: fourButton
-                    width: 96
+                    width: root.pickerModeButtonWidth
                     height: 44
                     radius: 22
                     visible: root.pickerAllowsCountChoice
                     opacity: root.pickerCountLocked ? 0.72 : 1.0
-                    color: root.pickerCount === 4
+                    color: root.pickerCount === 4 && (root.pickerAxis === "y" || !root.pickerGrid)
                         ? "#3DAEE9"
                         : (fourArea.containsMouse && root.pickerCountEditable ? "#344052" : "#252D3A")
-                    border.width: root.pickerCount === 4 ? 0 : 1
+                    border.width: root.pickerCount === 4 && (root.pickerAxis === "y" || !root.pickerGrid) ? 0 : 1
                     border.color: "#4A596E"
 
                     Text {
                         anchors.centerIn: parent
-                        text: "四屏"
-                        color: root.pickerCount === 4 ? "#06121B" : "#D6E2F0"
+                        text: root.pickerAxis === "x" ? "四列" : "四屏"
+                        color: root.pickerCount === 4 && (root.pickerAxis === "y" || !root.pickerGrid) ? "#06121B" : "#D6E2F0"
                         font.pixelSize: 19
-                        font.weight: root.pickerCount === 4 ? Font.DemiBold : Font.Medium
+                        font.weight: root.pickerCount === 4 && (root.pickerAxis === "y" || !root.pickerGrid) ? Font.DemiBold : Font.Medium
                     }
 
                     MouseArea {
@@ -959,7 +991,37 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: root.pickerCountEditable ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: root.setSplitCount(4)
+                        onClicked: root.setSplitCount(4, root.pickerAxis === "y")
+                    }
+                }
+
+                Rectangle {
+                    id: gridButton
+                    width: root.pickerModeButtonWidth
+                    height: 44
+                    radius: 22
+                    visible: root.pickerAllowsCountChoice && root.pickerAxis === "x"
+                    opacity: root.pickerCountLocked ? 0.72 : 1.0
+                    color: root.pickerQuadrantMode
+                        ? "#3DAEE9"
+                        : (gridArea.containsMouse && root.pickerCountEditable ? "#344052" : "#252D3A")
+                    border.width: root.pickerQuadrantMode ? 0 : 1
+                    border.color: "#4A596E"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "四宫"
+                        color: root.pickerQuadrantMode ? "#06121B" : "#D6E2F0"
+                        font.pixelSize: 19
+                        font.weight: root.pickerQuadrantMode ? Font.DemiBold : Font.Medium
+                    }
+
+                    MouseArea {
+                        id: gridArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: root.pickerCountEditable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.setSplitCount(4, true)
                     }
                 }
             }

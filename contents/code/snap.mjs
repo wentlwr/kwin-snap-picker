@@ -1,18 +1,18 @@
 export const EDGE_THRESHOLD = 32;
 export const OFFSCREEN_LIMIT = 200;
+export const SIDE_FRACTION = 0.3;
 
 function axisOf(half) {
     return half === "left" || half === "right" ? "x" : "y";
 }
 
-function pickPortraitHalf(cursor, frame, area) {
+function edgeHits(cursor, frame, area) {
     const top = area.y;
     const bottom = area.y + area.height;
     const left = area.x;
     const right = area.x + area.width;
     const frameRight = frame.x + frame.width;
     const frameBottom = frame.y + frame.height;
-
     const cursorNearLeft = cursor.x <= left + EDGE_THRESHOLD;
     const cursorNearRight = cursor.x >= right - EDGE_THRESHOLD;
     const cursorNearTop = cursor.y <= top + EDGE_THRESHOLD;
@@ -21,38 +21,60 @@ function pickPortraitHalf(cursor, frame, area) {
     const frameNearRight = frameRight >= right - EDGE_THRESHOLD && frameRight <= right + OFFSCREEN_LIMIT;
     const frameNearTop = frame.y >= top - OFFSCREEN_LIMIT && frame.y <= top + EDGE_THRESHOLD;
     const frameNearBottom = frameBottom >= bottom - EDGE_THRESHOLD && frameBottom <= bottom + OFFSCREEN_LIMIT;
-
-    const sideEdgeHit = cursorNearLeft || cursorNearRight || frameNearLeft || frameNearRight;
-    const topHit = cursorNearTop || frameNearTop;
-    const bottomHit = cursorNearBottom || frameNearBottom;
-    if (!sideEdgeHit && !topHit && !bottomHit)
-        return null;
-
-    const leftThirdEnd = left + area.width / 3;
-    const rightThirdStart = left + (area.width * 2) / 3;
-    if (cursor.x < leftThirdEnd)
-        return "left";
-    if (cursor.x >= rightThirdStart)
-        return "right";
-
-    if (topHit || bottomHit) {
-        if (topHit && bottomHit)
-            return cursor.y < top + area.height / 2 ? "top" : "bottom";
-        return topHit ? "top" : "bottom";
-    }
-    return null;
+    return {
+        left: cursorNearLeft || frameNearLeft,
+        right: cursorNearRight || frameNearRight,
+        top: cursorNearTop || frameNearTop,
+        bottom: cursorNearBottom || frameNearBottom,
+        cursorNearLeft: cursorNearLeft,
+        cursorNearRight: cursorNearRight
+    };
 }
 
-export function pickHalf(cursor, frame, area, portraitScreen = true, preferredAxis = "") {
-    if (portraitScreen)
-        return pickPortraitHalf(cursor, frame, area);
+function columnOf(cursor, area) {
+    const leftEnd = area.x + area.width * SIDE_FRACTION;
+    const rightStart = area.x + area.width * (1 - SIDE_FRACTION);
+    if (cursor.x < leftEnd)
+        return "left";
+    if (cursor.x >= rightStart)
+        return "right";
+    return "center";
+}
 
-    const top = area.y;
-    const bottom = area.y + area.height;
+// Portrait: the horizontal middle 40% stacks rows, the outer 30% columns.
+// Near the top edge the outer bands split left/right in half; near the bottom
+// edge they start a 2x2 grid anchored in that corner.
+export function pickPortraitZone(cursor, frame, area) {
+    const hits = edgeHits(cursor, frame, area);
+    const column = columnOf(cursor, area);
+    const anyHit = hits.left || hits.right || hits.top || hits.bottom;
+    if (!anyHit)
+        return null;
+
+    let vertical = "";
+    if (hits.top && hits.bottom)
+        vertical = cursor.y < area.y + area.height / 2 ? "top" : "bottom";
+    else if (hits.top)
+        vertical = "top";
+    else if (hits.bottom)
+        vertical = "bottom";
+
+    if (vertical === "top")
+        return column === "center" ? { edge: "top", grid: false } : { edge: column, grid: false };
+    if (vertical === "bottom") {
+        if (column === "center")
+            return { edge: "bottom", grid: false };
+        return { edge: "bottom", grid: true, dropSide: column, dropRow: "bottom" };
+    }
+    if (column === "center")
+        return null;
+    return { edge: column, grid: false };
+}
+
+function pickLandscapeEdge(cursor, frame, area, preferredAxis = "") {
     const left = area.x;
     const right = area.x + area.width;
     const frameRight = frame.x + frame.width;
-    const frameBottom = frame.y + frame.height;
 
     // Pointer in the narrow side bands always means a side split.
     if (cursor.x <= left + EDGE_THRESHOLD)
@@ -65,7 +87,6 @@ export function pickHalf(cursor, frame, area, portraitScreen = true, preferredAx
     function addHit(half, cursorNear, cursorGap, frameGap) {
         hits.push({
             half: half,
-            axis: axisOf(half),
             cursorNear: cursorNear,
             distance: Math.min(Math.max(0, cursorGap), Math.max(0, frameGap))
         });
@@ -83,17 +104,6 @@ export function pickHalf(cursor, frame, area, portraitScreen = true, preferredAx
             addHit("right", false, right - cursor.x, right - frameRight);
     }
 
-    if (portraitScreen) {
-        const cursorNearTop = cursor.y <= top + EDGE_THRESHOLD;
-        const cursorNearBottom = cursor.y >= bottom - EDGE_THRESHOLD;
-        const frameNearTop = frame.y >= top - OFFSCREEN_LIMIT && frame.y <= top + EDGE_THRESHOLD;
-        const frameNearBottom = frameBottom >= bottom - EDGE_THRESHOLD && frameBottom <= bottom + OFFSCREEN_LIMIT;
-        if (cursorNearTop || frameNearTop)
-            addHit("top", cursorNearTop, cursor.y - top, frame.y - top);
-        if (cursorNearBottom || frameNearBottom)
-            addHit("bottom", cursorNearBottom, bottom - cursor.y, bottom - frameBottom);
-    }
-
     if (hits.length === 0)
         return null;
     if (hits.length === 1)
@@ -101,7 +111,7 @@ export function pickHalf(cursor, frame, area, portraitScreen = true, preferredAx
 
     let candidates = hits;
     if (preferredAxis === "x" || preferredAxis === "y") {
-        const aligned = hits.filter(hit => hit.axis === preferredAxis);
+        const aligned = hits.filter(hit => axisOf(hit.half) === preferredAxis);
         if (aligned.length > 0)
             candidates = aligned;
     }
@@ -118,23 +128,28 @@ export function pickHalf(cursor, frame, area, portraitScreen = true, preferredAx
     if (tied.length === 1)
         return tied[0].half;
 
-    const vertical = tied.filter(hit => hit.axis === "y");
-    const horizontal = tied.filter(hit => hit.axis === "x");
-    let pool = tied;
-    if (vertical.length > 0 && horizontal.length > 0)
-        pool = portraitScreen ? vertical : horizontal;
-
-    const hasTop = pool.some(hit => hit.half === "top");
-    const hasBottom = pool.some(hit => hit.half === "bottom");
-    if (hasTop && hasBottom)
-        return cursor.y < top + area.height / 2 ? "top" : "bottom";
-
-    const hasLeft = pool.some(hit => hit.half === "left");
-    const hasRight = pool.some(hit => hit.half === "right");
+    const hasLeft = tied.some(hit => hit.half === "left");
+    const hasRight = tied.some(hit => hit.half === "right");
     if (hasLeft && hasRight)
         return cursor.x < left + area.width / 2 ? "left" : "right";
 
-    return pool[0].half;
+    return tied[0].half;
+}
+
+// Returns a zone descriptor: { edge, grid, dropSide?, dropRow? } or null.
+// Landscape: top half of a side edge starts columns, bottom half starts a 2x2
+// grid anchored in that bottom corner. Portrait: the middle 40% of the top or
+// bottom edge stacks rows; the outer 30% bands split columns, and near the
+// bottom edge they start a 2x2 grid.
+export function pickZone(cursor, frame, area, portraitScreen = true, preferredAxis = "") {
+    if (portraitScreen)
+        return pickPortraitZone(cursor, frame, area);
+
+    const edge = pickLandscapeEdge(cursor, frame, area, preferredAxis);
+    if (!edge)
+        return null;
+    const row = cursor.y < area.y + area.height / 2 ? "top" : "bottom";
+    return { edge: edge, grid: row === "bottom", dropRow: row, dropSide: edge };
 }
 
 export function oppositeHalf(half) {
@@ -194,7 +209,7 @@ export function pendingSlotIndices(count, anchorIndex) {
     return result;
 }
 
-export function quadrantPlan(area, edge, dropSide = "left") {
+export function quadrantPlan(area, edge, crossSide = "") {
     const leftWidth = Math.floor(area.width / 2);
     const rightWidth = area.width - leftWidth;
     const topHeight = Math.floor(area.height / 2);
@@ -207,8 +222,13 @@ export function quadrantPlan(area, edge, dropSide = "left") {
         { x: area.x, y: midY, width: leftWidth, height: bottomHeight },
         { x: midX, y: midY, width: rightWidth, height: bottomHeight }
     ];
-    const row = edge === "bottom" ? 1 : 0;
-    const column = dropSide === "right" ? 1 : 0;
+    const verticalEdge = edge === "top" || edge === "bottom";
+    const row = verticalEdge
+        ? (edge === "bottom" ? 1 : 0)
+        : (crossSide === "bottom" ? 1 : 0);
+    const column = verticalEdge
+        ? (crossSide === "right" ? 1 : 0)
+        : (edge === "right" ? 1 : 0);
     const otherRow = 1 - row;
     const anchorIndex = row * 2 + column;
     const pendingIndices = [
@@ -217,7 +237,7 @@ export function quadrantPlan(area, edge, dropSide = "left") {
         otherRow * 2 + 1
     ];
     return {
-        axis: "y",
+        axis: verticalEdge ? "y" : "x",
         edge: edge,
         count: 4,
         slots: slots,
@@ -231,10 +251,10 @@ export function quadrantPlan(area, edge, dropSide = "left") {
     };
 }
 
-export function partitionPlan(area, edge, count, dropSide = "left") {
+export function partitionPlan(area, edge, count, crossSide = "left", quadrant = false) {
     const axis = axisOf(edge);
-    if (count === 4 && axis === "y")
-        return quadrantPlan(area, edge, dropSide);
+    if (count === 4 && (quadrant || axis === "y"))
+        return quadrantPlan(area, edge, crossSide);
     const safeCount = count === 4 ? 4 : count === 3 ? 3 : 2;
     const slots = slotRects(area, axis, safeCount);
     const anchorIndex = edge === "top" || edge === "left" ? 0 : safeCount - 1;
